@@ -6,6 +6,7 @@ from .confirmation import (
     ConfirmationHandler,
     auto_approve,
     auto_deny,
+    build_broker_confirmation,
     build_console_confirmation,
     request_confirmation,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "SandboxViolation",
     "auto_approve",
     "auto_deny",
+    "build_broker_confirmation",
     "build_console_confirmation",
     "get_secret",
     "request_confirmation",
