@@ -81,7 +81,13 @@ class ToolExecutor:
         **kwargs: Any,
     ) -> ToolResult:
         """Execute a tool after authorization."""
-        if not self.authorizer(tool):
+        authorize_with_arguments = getattr(self.authorizer, "with_arguments", None)
+        allowed = (
+            authorize_with_arguments(tool, kwargs)
+            if callable(authorize_with_arguments)
+            else self.authorizer(tool)
+        )
+        if not allowed:
             self._logger.warning("Tool execution denied: %s", tool.name)
             self._publish(
                 EventType.TOOL_DENIED,
