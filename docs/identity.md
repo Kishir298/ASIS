@@ -38,4 +38,6 @@ All LLM-bypassed. Privacy: exports stay local, `platformdirs` outside repo,
 no external upload.
 
 NOT PERFORMED: live large-export soak (>50k msgs), embedding retrieval
-(LIKE-only V1), real RESCS sync (placeholder adapter).
+(LIKE-only V1), live-account RESCS sync against a running CORE (the client,
+durable queue, conflict handling and tombstone tests are implemented; the live
+end-to-end check needs a booted CORE + RESCS stack).

@@ -68,16 +68,37 @@ Intended relationship:
 ```text
 A.S.I.S.
    ↓
-MemoryProvider / StorageProvider   (local SQLite today)
+MemoryProvider / StorageProvider   (local SQLite, always authoritative offline)
    ↓
-Future RESCS Adapter               asis/integrations/rescs/adapter.py (placeholder)
+RESCS Adapter                      asis/integrations/rescs/adapter.py (optional)
    ↓
-C.O.R.E.
+C.O.R.E. authenticated memory API
    ↓
-R.E.S.C.S.
+R.E.S.C.S. ai_memory area
 ```
 
 `StorageClient` defines the contract (`store/retrieve/search/delete`).
+
+## Structured memory sync (implemented, optional)
+
+`asis/integrations/rescs/remote.py` provides an authenticated account-scoped
+client plus a durable sync layer:
+
+- `RemoteMemoryClient` — CORE-mediated `PUT/GET/DELETE /v1/memory/records` and
+  `GET /v1/memory/sync`; responses for another account are rejected; records
+  are redacted before they leave the process.
+- `MemorySyncStore` — SQLite queue of pending upserts/tombstones with attempt
+  counts, conflict records, and a sync cursor.
+- `MemorySyncService` — push/pull with idempotency keys, tombstone propagation
+  (a deleted memory cannot reappear), conflict copies that preserve the
+  unsynchronised local value, and an explicit `SyncStatus`.
+
+Configuration is optional (`RISARMS_CORE_URL`, `RISARMS_ACCOUNT_ID`,
+`RISARMS_MEMORY_CREDENTIAL`). With no configuration the adapter reports
+`disabled`, `available()` is `False`, and local SQLite memory remains the only
+store. Conversation transcripts, short-term model context, structured
+long-term memories and coding experience remain distinct concepts; uploading
+transcripts alone does not synchronise structured memory.
 The shipped adapter reports unavailable and raises `MemoryError`
 directing callers to local memory. Rules: no direct cloud-DB coupling
 in A.S.I.S., no fake cloud integration, integration arrives through
