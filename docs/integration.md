@@ -103,3 +103,16 @@ The shipped adapter reports unavailable and raises `MemoryError`
 directing callers to local memory. Rules: no direct cloud-DB coupling
 in A.S.I.S., no fake cloud integration, integration arrives through
 these abstractions.
+
+
+## Quota and local-only control (2026-11-28)
+
+`MemorySyncService.push` asks CORE for the account's `ai_memory` headroom
+(`GET /v1/memory/usage`) and refuses to upload records that would exceed it;
+the change stays queued and the error is reported through `SyncStatus`. A
+missing endpoint (older CORE) disables only the client pre-check — the server
+still enforces quota, and the client never fabricates a zero or success.
+
+`RISARMS_MEMORY_LOCAL_ONLY=1` (or `MemorySyncService(local_only=True)`) stops
+queueing mutations entirely, so private notes are never uploaded later when
+sync is enabled.

@@ -94,6 +94,7 @@ class RemoteConfig:
     timeout: float = 10.0
     tls_verify: bool = True
     ca_file: str | None = None
+    local_only: bool = False
 
     @property
     def configured(self) -> bool:
@@ -115,6 +116,8 @@ class RemoteConfig:
             timeout=float(environ.get("RISARMS_MEMORY_TIMEOUT", "10") or 10),
             tls_verify=environ.get("RISARMS_MEMORY_TLS_VERIFY", "1").lower()
             not in ("0", "false", "no"),
+            local_only=environ.get("RISARMS_MEMORY_LOCAL_ONLY", "").lower()
+            in ("1", "true", "yes"),
         )
 
 
@@ -345,6 +348,30 @@ class RemoteMemoryClient:
         self._available = True
         return True
 
+    def usage(self) -> dict | None:
+        """Return the account's ai_memory quota snapshot, if the host exposes it.
+
+        A missing endpoint (older CORE) is not an error: the server still
+        enforces quotas and the client simply cannot pre-check.
+        """
+        transport = self._require()
+        try:
+            result = self._guard(transport.request("GET", "/v1/memory/usage"))
+        except RemoteUnavailable as exc:
+            if "404" in str(exc):
+                return None
+            self._available = False
+            raise
+        self._available = True
+        quota = result.get("quota")
+        if not isinstance(quota, dict):
+            return None
+        used = quota.get("used_bytes")
+        limit = quota.get("limit_bytes")
+        if not isinstance(used, int) or not isinstance(limit, int):
+            return None
+        return {"used_bytes": used, "limit_bytes": limit}
+
     def pull(self, cursor: str = "") -> tuple[list[RemoteRecord], str]:
         """Fetch records changed since ``cursor`` (tombstones included)."""
         transport = self._require()
@@ -561,21 +588,45 @@ class MemorySyncService:
         store: MemorySyncStore,
         *,
         local: Any = None,
+        local_only: bool = False,
     ) -> None:
         self.client = client
         self.store = store
         self.local = local
+        # Local-only is a user choice: nothing is queued for upload, so a
+        # later switch to sync does not silently publish old private notes.
+        self.local_only = bool(local_only or client.config.local_only)
+
+    def set_local_only(self, enabled: bool) -> None:
+        self.local_only = bool(enabled)
 
     def queue_upsert(self, key: str, data: dict[str, Any], *, namespace: str = "default") -> str:
+        if self.local_only:
+            return ""
         return self.store.enqueue(key, data, namespace=namespace)
 
     def queue_delete(self, key: str, *, namespace: str = "default") -> str:
+        if self.local_only:
+            return ""
         return self.store.enqueue(key, {}, namespace=namespace, deleted=True)
 
     def push(self, *, limit: int = 100) -> tuple[int, int]:
         """Push queued mutations. Returns (pushed, failed)."""
         pushed = failed = 0
+        remaining = self._remaining_ai_memory_bytes()
         for item in self.store.pending(limit=limit):
+            estimate = 0
+            if not item["deleted"]:
+                payload = json.loads(item["data"])
+                estimate = len(json.dumps(payload, separators=(",", ":")).encode()) + len(
+                    item["key"]
+                )
+                if remaining is not None and estimate > remaining:
+                    self.store.mark_error(
+                        "AI memory quota is full; keep the change local or free space"
+                    )
+                    failed += 1
+                    break
             try:
                 if item["deleted"]:
                     self.client.delete(item["key"], namespace=item["namespace"])
@@ -612,7 +663,23 @@ class MemorySyncService:
             else:
                 self.store.remove(item["namespace"], item["key"])
                 pushed += 1
+                if remaining is not None and not item["deleted"]:
+                    remaining = max(0, remaining - estimate)
         return pushed, failed
+
+    def _remaining_ai_memory_bytes(self) -> int | None:
+        """Ask CORE for the authoritative ai_memory headroom.
+
+        ``None`` means "not measurable"; the server still enforces the
+        quota, and the client must not invent a zero or a fake success.
+        """
+        try:
+            snapshot = self.client.usage()
+        except RemoteUnavailable:
+            return None
+        if not snapshot:
+            return None
+        return max(0, int(snapshot["limit_bytes"]) - int(snapshot["used_bytes"]))
 
     def pull(self, *, limit: int = 500) -> int:
         """Apply remote changes locally, including deletions (tombstones)."""
