@@ -8,10 +8,10 @@ from asis.errors import MemoryError
 from asis.integrations.rescs import (
     MemorySyncService,
     MemorySyncStore,
-    RESCSAdapter,
     RemoteConfig,
     RemoteMemoryClient,
     RemoteUnavailable,
+    RESCSAdapter,
     StoredRecord,
 )
 from asis.integrations.rescs.remote import RemoteConflict
